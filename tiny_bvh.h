@@ -431,8 +431,10 @@ struct bvhvec4slice
 	bvhvec4slice( const bvhvec4* data, uint32_t count, uint32_t stride = sizeof( bvhvec4 ) );
 	operator bool() const { return !!data; }
 	const bvhvec4& operator [] ( size_t i ) const;
+    const bvhvec3& getFloat3(size_t i) const;
 	const int8_t* data = nullptr;
 	uint32_t count, stride;
+    bool bForceFloat3{ false };
 };
 
 // Math operations.
@@ -1697,6 +1699,11 @@ const bvhvec4& bvhvec4slice::operator[]( size_t i ) const
 	return *reinterpret_cast<const bvhvec4*>(data + stride * i);
 }
 
+const bvhvec3& bvhvec4slice::getFloat3(size_t i) const
+{
+    return *reinterpret_cast<const bvhvec3*>(data + stride * i);
+}
+
 void* BVHBase::AlignedAlloc( size_t size )
 {
 	return context.malloc ? context.malloc( size, context.userdata ) : nullptr;
@@ -2259,12 +2266,24 @@ void BVH::PrepareBuild( const bvhvec4slice& vertices, const uint32_t* indices, c
 		// building a BVH over triangles specified as three 16-byte vertices each.
 		for (uint32_t i = 0; i < triCount; i++)
 		{
-			const bvhvec4 v0 = verts[i * 3], v1 = verts[i * 3 + 1], v2 = verts[i * 3 + 2];
-			const bvhvec4 fmin = tinybvh_min( v0, tinybvh_min( v1, v2 ) );
-			const bvhvec4 fmax = tinybvh_max( v0, tinybvh_max( v1, v2 ) );
-			fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
-			root.aabbMin = tinybvh_min( root.aabbMin, fragment[i].bmin );
-			root.aabbMax = tinybvh_max( root.aabbMax, fragment[i].bmax ), primIdx[i] = i;
+            if (vertices.bForceFloat3)
+            {
+                const bvhvec3 v0 = verts.getFloat3(i * 3), v1 = verts.getFloat3(i * 3 + 1), v2 = verts.getFloat3(i * 3 + 2);
+                const bvhvec3 fmin = tinybvh_min(v0, tinybvh_min(v1, v2));
+                const bvhvec3 fmax = tinybvh_max(v0, tinybvh_max(v1, v2));
+                fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
+                root.aabbMin = tinybvh_min(root.aabbMin, fragment[i].bmin);
+                root.aabbMax = tinybvh_max(root.aabbMax, fragment[i].bmax), primIdx[i] = i;
+            }
+            else
+            {
+                const bvhvec4 v0 = verts[i * 3], v1 = verts[i * 3 + 1], v2 = verts[i * 3 + 2];
+                const bvhvec4 fmin = tinybvh_min(v0, tinybvh_min(v1, v2));
+                const bvhvec4 fmax = tinybvh_max(v0, tinybvh_max(v1, v2));
+                fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
+                root.aabbMin = tinybvh_min(root.aabbMin, fragment[i].bmin);
+                root.aabbMax = tinybvh_max(root.aabbMax, fragment[i].bmax), primIdx[i] = i;
+            }
 		}
 	}
 	else
@@ -2274,12 +2293,24 @@ void BVH::PrepareBuild( const bvhvec4slice& vertices, const uint32_t* indices, c
 		for (uint32_t i = 0; i < triCount; i++)
 		{
 			const uint32_t i0 = indices[i * 3], i1 = indices[i * 3 + 1], i2 = indices[i * 3 + 2];
-			const bvhvec4 v0 = verts[i0], v1 = verts[i1], v2 = verts[i2];
-			const bvhvec4 fmin = tinybvh_min( v0, tinybvh_min( v1, v2 ) );
-			const bvhvec4 fmax = tinybvh_max( v0, tinybvh_max( v1, v2 ) );
-			fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
-			root.aabbMin = tinybvh_min( root.aabbMin, fragment[i].bmin );
-			root.aabbMax = tinybvh_max( root.aabbMax, fragment[i].bmax ), primIdx[i] = i;
+            if (vertices.bForceFloat3)
+            {
+                const bvhvec3 v0 = verts.getFloat3(i0), v1 = verts.getFloat3(i1), v2 = verts.getFloat3(i2);
+                const bvhvec3 fmin = tinybvh_min(v0, tinybvh_min(v1, v2));
+                const bvhvec3 fmax = tinybvh_max(v0, tinybvh_max(v1, v2));
+                fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
+                root.aabbMin = tinybvh_min(root.aabbMin, fragment[i].bmin);
+                root.aabbMax = tinybvh_max(root.aabbMax, fragment[i].bmax), primIdx[i] = i;
+            }
+            else
+            {
+                const bvhvec4 v0 = verts[i0], v1 = verts[i1], v2 = verts[i2];
+                const bvhvec4 fmin = tinybvh_min(v0, tinybvh_min(v1, v2));
+                const bvhvec4 fmax = tinybvh_max(v0, tinybvh_max(v1, v2));
+                fragment[i].bmin = fmin, fragment[i].bmax = fmax, fragment[i].primIdx = i;
+                root.aabbMin = tinybvh_min(root.aabbMin, fragment[i].bmin);
+                root.aabbMax = tinybvh_max(root.aabbMax, fragment[i].bmax), primIdx[i] = i;
+            }
 		}
 	}
 	// reset node pool
@@ -8467,8 +8498,21 @@ void BVHBase::IntersectTri( Ray& ray, const uint32_t triIdx, const bvhvec4slice&
 	const float u = U * invDet, v = V * invDet;
 #else
 	// Moeller-Trumbore ray/triangle intersection algorithm.
-	const bvhvec4 v0_ = verts[i0];
-	const bvhvec3 v0 = v0_, e1 = verts[i1] - v0_, e2 = verts[i2] - v0_;
+    bvhvec3 v0, e1, e2;
+    if (verts.bForceFloat3)
+    {
+        const bvhvec3 v0_ = verts.getFloat3(i0);
+        v0 = v0_;
+        e1 = verts.getFloat3(i1) - v0_;
+        e2 = verts.getFloat3(i2) - v0_;
+    }
+    else
+    {
+        const bvhvec4 v0_ = verts[i0];
+        v0 = v0_;
+        e1 = verts[i1] - v0_;
+        e2 = verts[i2] - v0_;
+    }
 	MOLLER_TRUMBORE_TEST( ray.hit.t, return );
 #endif
 	// evaluate opacity map, if present.
