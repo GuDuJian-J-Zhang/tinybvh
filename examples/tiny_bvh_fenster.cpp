@@ -93,13 +93,11 @@ void Init()
 	// load raw vertex data for Crytek's Sponza
 	std::string filename{ "./testdata/" };
 	filename += scene;
-	std::fstream s{ filename, s.binary | s.in };
-	s.seekp( 0 );
+	std::ifstream s{ filename, s.binary | s.in };
 	s.read( (char*)&verts, 4 );
 	printf( "Loading triangle data (%i tris).\n", verts );
 	verts *= 3, vertices = (bvhvec4*)malloc64( verts * 16 );
 	s.read( (char*)vertices, verts * 16 );
-	s.close();
 #else
 	// generate a sphere flake scene
 	// sphere_flake( 0, 0, 0, 1.5f ); // regular sphere flake
@@ -218,7 +216,11 @@ void Tick( float delta_time_s, fenster& f, uint32_t* buf )
 
 	// print frame time / rate in window title
 	char title[50];
+#ifdef _MSC_VER
+	sprintf_s( title, 50, "tiny_bvh %.2f s %.2f Hz", delta_time_s, 1.0f / delta_time_s );
+#else
 	sprintf( title, "tiny_bvh %.2f s %.2f Hz", delta_time_s, 1.0f / delta_time_s );
+#endif
 	fenster_update_title( &f, title );
 }
 

@@ -52,7 +52,7 @@ int main()
 	gpubvh.Build( triangles, TRIANGLE_COUNT );
 
 	// Load and compile the OpenCL kernel.
-	tinyocl::Kernel ailalaine_kernel( "traverse.cl", "batch_ailalaine" );
+	tinyocl::Kernel ailalaine_kernel( "kernels/traverse.cl", "batch_ailalaine" );
 
 	// Create and populate the OpenCL buffers.
 	// 1. Triangle data: For each triangle, 3 times a vec4 vertex.

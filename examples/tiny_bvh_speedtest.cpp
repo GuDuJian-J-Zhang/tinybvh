@@ -1,4 +1,6 @@
 #define TINYBVH_IMPLEMENTATION
+// #define MT_NO_JOBSYSTEM // force use of std::threads
+// #define NO_THREADED_BUILDS
 #define INST_IDX_BITS 10 // reduces the size of the hit record to 16 bytes.
 #include "tiny_bvh.h"
 
@@ -16,8 +18,11 @@
 // #define BUILD_MIDPOINT
 #define BUILD_REFERENCE
 #define BUILD_FULLSWEEP
+#define BUILD_PRESPLIT
+// #define BUILD_PRESPLIT_POST
 #define BUILD_DOUBLE
 #define BUILD_AVX
+// #define BUILD_AVX_PRESPLIT
 #define BUILD_NEON
 #define BUILD_SBVH
 #define REFIT_BVH2
@@ -25,7 +30,6 @@
 #define REFIT_MBVH8
 #define TRAVERSE_2WAY_ST
 #define TRAVERSE_ALT2WAY_ST
-#define TRAVERSE_SOA2WAY_ST
 #define TRAVERSE_4WAY
 #define TRAVERSE_8WAY
 #define TRAVERSE_2WAY_DBL
@@ -113,11 +117,11 @@ RayEx* doubleBatch[3];
 
 // bvh layouts
 BVH* mybvh = new BVH();
+BVH* presplitbvh = new BVH();
 BVH* sweepbvh = new BVH();
 BVH* ref_bvh = new BVH();
 BVH_Verbose* bvh_verbose = 0;
 BVH_Double* bvh_double = new BVH_Double();
-BVH_SoA* bvh_soa = 0;
 BVH_GPU* bvh_gpu = 0;
 MBVH<4>* bvh4 = 0;
 MBVH<8>* bvh8 = 0;
@@ -126,7 +130,7 @@ BVH4_GPU* bvh4_gpu = 0;
 BVH8_CWBVH* cwbvh = 0;
 BVH8_CPU* bvh8_cpu = 0;
 BVH8_CPU* bvh8_cpu_opt = 0;
-enum { _DEFAULT = 1, _BVH, _SWEEP, _VERBOSE, _DOUBLE, _SOA, _GPU2, _BVH4, _CPU4, _ALT4, _CPU4A, _CPU8, _OPT8, _GPU4, _BVH8, _CWBVH };
+enum { _DEFAULT = 1, _BVH, _PRESPLIT, _SWEEP, _VERBOSE, _DOUBLE, _GPU2, _BVH4, _CPU4, _ALT4, _CPU4A, _CPU8, _OPT8, _GPU4, _BVH8, _CWBVH };
 
 #if defined _WIN32 || defined _WIN64
 #if defined EMBREE_BUILD || defined EMBREE_TRAVERSE
@@ -195,6 +199,7 @@ float TestPrimaryRays( uint32_t layout, unsigned N, unsigned passes, float* avgC
 		switch (layout)
 		{
 		case _BVH: for (unsigned i = 0; i < N; i++) travCost += mybvh->Intersect( batch[i] ); break;
+		case _PRESPLIT: for (unsigned i = 0; i < N; i++) travCost += presplitbvh->Intersect( batch[i] ); break;
 		case _SWEEP: for (unsigned i = 0; i < N; i++) travCost += sweepbvh->Intersect( batch[i] ); break;
 		case _DEFAULT: for (unsigned i = 0; i < N; i++) travCost += ref_bvh->Intersect( batch[i] ); break;
 		case _GPU2: for (unsigned i = 0; i < N; i++) travCost += bvh_gpu->Intersect( batch[i] ); break;
@@ -204,7 +209,6 @@ float TestPrimaryRays( uint32_t layout, unsigned N, unsigned passes, float* avgC
 		#endif
 		#ifdef BVH_USEAVX
 		case _CWBVH: for (unsigned i = 0; i < N; i++) travCost += cwbvh->Intersect( batch[i] ); break;
-		case _SOA: for (unsigned i = 0; i < N; i++) travCost += bvh_soa->Intersect( batch[i] ); break;
 		case _CPU8: for (unsigned i = 0; i < N; i++) travCost += bvh8_cpu->Intersect( batch[i] ); break;
 		case _OPT8: for (unsigned i = 0; i < N; i++) travCost += bvh8_cpu_opt->Intersect( batch[i] ); break;
 		#endif
@@ -234,6 +238,7 @@ float TestDiffuseRays( uint32_t layout, unsigned passes, float* avgCost = 0 )
 		switch (layout)
 		{
 		case _BVH: for (unsigned i = 0; i < Nsmall; i++) travCost += mybvh->Intersect( batch[i] ); break;
+		case _PRESPLIT: for (unsigned i = 0; i < Nsmall; i++) travCost += presplitbvh->Intersect( batch[i] ); break;
 		case _SWEEP: for (unsigned i = 0; i < Nsmall; i++) travCost += sweepbvh->Intersect( batch[i] ); break;
 		case _DEFAULT: for (unsigned i = 0; i < Nsmall; i++) travCost += ref_bvh->Intersect( batch[i] ); break;
 		case _GPU2: for (unsigned i = 0; i < Nsmall; i++) travCost += bvh_gpu->Intersect( batch[i] ); break;
@@ -243,7 +248,6 @@ float TestDiffuseRays( uint32_t layout, unsigned passes, float* avgCost = 0 )
 		#endif
 		#ifdef BVH_USEAVX
 		case _CWBVH: for (unsigned i = 0; i < Nsmall; i++) travCost += cwbvh->Intersect( batch[i] ); break;
-		case _SOA: for (unsigned i = 0; i < Nsmall; i++) travCost += bvh_soa->Intersect( batch[i] ); break;
 		case _CPU8: for (unsigned i = 0; i < Nsmall; i++) travCost += bvh8_cpu->Intersect( batch[i] ); break;
 		case _OPT8: for (unsigned i = 0; i < Nsmall; i++) travCost += bvh8_cpu_opt->Intersect( batch[i] ); break;
 		#endif
@@ -310,9 +314,6 @@ float TestShadowRays( uint32_t layout, unsigned N, unsigned passes )
 		{
 		#ifdef BVH_USESSE
 		case _CPU4: for (unsigned i = 0; i < N; i++) occluded += bvh4_cpu->IsOccluded( batch[i] ); break;
-		#endif
-		#ifdef BVH_USEAVX
-		case _SOA: for (unsigned i = 0; i < N; i++) occluded += bvh_soa->IsOccluded( batch[i] ); break;
 		#endif
 		#ifdef BVH_USEAVX2
 		case _CPU8: for (unsigned i = 0; i < N; i++) occluded += bvh8_cpu->IsOccluded( batch[i] ); break;
@@ -476,9 +477,9 @@ int main()
 
 	// load and compile the OpenCL kernel code
 	// This also triggers OpenCL init and device identification.
-	tinyocl::Kernel ailalaine_kernel( "traverse.cl", "batch_ailalaine" );
-	tinyocl::Kernel gpu4way_kernel( "traverse.cl", "batch_gpu4way" );
-	tinyocl::Kernel cwbvh_kernel( "traverse.cl", "batch_cwbvh" );
+	tinyocl::Kernel ailalaine_kernel( "kernels/traverse.cl", "batch_ailalaine" );
+	tinyocl::Kernel gpu4way_kernel( "kernels/traverse.cl", "batch_gpu4way" );
+	tinyocl::Kernel cwbvh_kernel( "kernels/traverse.cl", "batch_cwbvh" );
 	printf( "----------------------------------------------------------------\n" );
 
 #endif
@@ -607,22 +608,53 @@ int main()
 	buildTime = t.elapsed() / 3.0f;
 	TestPrimaryRays( _BVH, Nsmall, 3, &avgCost );
 	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
-	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), avgCost );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), mybvh->EPOCost(), avgCost );
 
 #endif
 
 #ifdef BUILD_FULLSWEEP
 
 	// measure single-core bvh construction time - full-sweep SAH builder
-	printf( "- fullsweep builder" );
+	printf( "- fullsweep builder: " );
 	t.reset();
-	sweepbvh->useFullSweep = true;
+	sweepbvh->settings.useFullSweep = true;
 	sweepbvh->Build( triangles, verts / 3 );
 	buildTime = t.elapsed();
-	printf( ": " );
 	TestPrimaryRays( _SWEEP, Nsmall, 3, &avgCost );
 	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
-	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", sweepbvh->usedNodes, sweepbvh->SAHCost(), avgCost );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", sweepbvh->usedNodes, sweepbvh->SAHCost(), sweepbvh->EPOCost(), avgCost );
+
+#endif
+
+#ifdef BUILD_PRESPLIT
+
+	// measure single-core bvh construction time - reference binned SAH builder
+	printf( "- presplit builder:  " );
+	t.reset();
+	presplitbvh->settings.useFullSweep = true;
+	presplitbvh->settings.usePresplitting = true;
+	presplitbvh->settings.presplitPostPass = false;
+	for (int pass = 0; pass < 3; pass++) presplitbvh->Build( triangles, verts / 3 );
+	buildTime = t.elapsed() / 3.0f;
+	TestPrimaryRays( _PRESPLIT, Nsmall, 3, &avgCost );
+	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", presplitbvh->usedNodes, presplitbvh->SAHCost(), presplitbvh->EPOCost(), avgCost );
+
+#endif
+
+#ifdef BUILD_PRESPLIT_POST
+
+	// measure single-core bvh construction time - reference binned SAH builder
+	printf( "- presplit + post:   " );
+	t.reset();
+	presplitbvh->settings.useFullSweep = true;
+	presplitbvh->settings.usePresplitting = true;
+	presplitbvh->settings.presplitPostPass = true;
+	for (int pass = 0; pass < 3; pass++) presplitbvh->Build( triangles, verts / 3 );
+	buildTime = t.elapsed() / 3.0f;
+	TestPrimaryRays( _PRESPLIT, Nsmall, 3, &avgCost );
+	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", presplitbvh->usedNodes, presplitbvh->SAHCost(), presplitbvh->EPOCost(), avgCost );
 
 #endif
 
@@ -640,7 +672,7 @@ int main()
 	buildTime = t.elapsed();
 	TestPrimaryRaysEx( Nsmall, 3, &avgCost );
 	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
-	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), avgCost );
+	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", (int)bvh_double->usedNodes, bvh_double->SAHCost(), avgCost );
 
 #endif
 
@@ -653,7 +685,22 @@ int main()
 	buildTime = t.elapsed() / 3.0f;
 	TestPrimaryRays( _BVH, Nsmall, 3, &avgCost );
 	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
-	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), avgCost );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), mybvh->EPOCost(), avgCost );
+
+#endif
+
+#if defined BUILD_AVX_PRESPLIT && defined BVH_USEAVX
+
+	// measure single-core bvh construction time - AVX builder
+	printf( "- presplit AVX bld:  " );
+	t.reset();
+	mybvh->settings.presplitPostPass = false;
+	mybvh->settings.usePresplitting = true;
+	for (int pass = 0; pass < 3; pass++) mybvh->BuildAVX( triangles, verts / 3 );
+	buildTime = t.elapsed() / 3.0f;
+	TestPrimaryRays( _BVH, Nsmall, 3, &avgCost );
+	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), mybvh->EPOCost(), avgCost );
 
 #endif
 
@@ -679,7 +726,7 @@ int main()
 	buildTime = t.elapsed() / 2.0f;
 	TestPrimaryRays( _BVH, Nsmall, 3, &avgCost );
 	printf( "%7.2fms for %7i triangles ", buildTime * 1000.0f, verts / 3 );
-	printf( "- %6i nodes, SAH=%.2f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), avgCost );
+	printf( "- %6i nodes, SAH=%.2f, EPO=%.3f, rayCost=%.2f\n", mybvh->usedNodes, mybvh->SAHCost(), mybvh->EPOCost(), avgCost );
 
 #endif
 
@@ -907,28 +954,6 @@ int main()
 
 #endif
 
-#if defined TRAVERSE_SOA2WAY_ST && defined BVH_USEAVX // BVH_SoA::IsOccluded is not available for NEON yet.
-
-	// SOA
-	if (!bvh_soa)
-	{
-		bvh_soa = new BVH_SoA();
-		bvh_soa->BuildHQ( triangles, verts / 3 );
-	}
-	printf( "- BVH_SOA     - primary: " );
-	PrepareTest();
-	traceTime = TestPrimaryRays( _SOA, Nsmall, 3 );
-	ValidateTraceResult( refDist, Nsmall, __LINE__ );
-	// printf( "%4.2fM rays in %5.1fms (%7.2fMRays/s), ", (float)Nsmall * 1e-6f, traceTime * 1000, (float)Nsmall / traceTime * 1e-6f );
-	printf( "%7.2fMRays/s,  ", (float)Nsmall / traceTime * 1e-6f );
-	traceTime = TestShadowRays( _SOA, Nsmall, 3 );
-	// printf( "shadow: %5.1fms (%7.2fMRays/s)\n", traceTime * 1000, (float)Nsmall / traceTime * 1e-6f );
-	printf( "shadow: %7.2fMRays/s,  ", (float)Nsmall / traceTime * 1e-6f );
-	traceTime = TestDiffuseRays( _SOA, 3 );
-	printf( "diffuse: %7.2fMRays/s\n", (float)Nsmall / traceTime * 1e-6f );
-
-#endif
-
 #if defined TRAVERSE_4WAY && defined BVH_USESSE
 
 	// BVH4_CPU
@@ -1035,7 +1060,7 @@ int main()
 
 	printf( "Optimizing 'full-sweep' SAH BVH...        " );
 	PrepareTest();
-	mybvh->useFullSweep = true;
+	mybvh->settings.useFullSweep = true;
 	mybvh->Build( triangles, verts / 3 );
 	prevSAH = mybvh->SAHCost();
 	t.reset();
@@ -1043,7 +1068,7 @@ int main()
 	optimizeTime = t.elapsed();
 	TestPrimaryRays( _BVH, Nsmall, 3, &avgCost );
 	printf( "done (%.2fs). New: %i nodes, SAH=%.2f to %.2f, rayCost=%.2f\n", optimizeTime, mybvh->NodeCount(), prevSAH, mybvh->SAHCost(), avgCost );
-	mybvh->useFullSweep = false;
+	mybvh->settings.useFullSweep = false;
 
 #endif
 
@@ -1436,7 +1461,6 @@ int main()
 	delete ref_bvh;
 	delete bvh_verbose;
 	delete bvh_double;
-	delete bvh_soa;
 	delete bvh_gpu;
 	delete bvh4;
 	delete bvh8;

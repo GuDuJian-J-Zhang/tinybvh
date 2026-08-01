@@ -156,6 +156,7 @@
 #include "Windows.h"
 #endif
 
+#define SKIP_MESSAGEBOXA // workaround, for now.
 #define TINY_OCL_IMPLEMENTATION
 #include "tiny_ocl.h"
 
@@ -305,8 +306,8 @@ void UpdateBVHOnGPU( const BVH* bvh )
 	bvhgpu.ConvertFrom( *bvh );
 	if (!ailalaine_kernel)
 	{
-		ailalaine_kernel = new tinyocl::Kernel( "traverse.cl", "batch_ailalaine" );
-		ailalaine_rrs_kernel = new tinyocl::Kernel( "traverse.cl", "batch_ailalaine_rrs" );
+		ailalaine_kernel = new tinyocl::Kernel( "kernels/traverse.cl", "batch_ailalaine" );
+		ailalaine_rrs_kernel = new tinyocl::Kernel( "kernels/traverse.cl", "batch_ailalaine_rrs" );
 		gpuNodes = new tinyocl::Buffer( bvh->allocatedNodes * 2 /* room for growth */ * sizeof( BVH_GPU::BVHNode ) );
 		idxData = new tinyocl::Buffer( bvh->idxCount * 2 /* room for growth */ * sizeof( unsigned ) );
 		rayData = new tinyocl::Buffer( RRS_SIZE * 64 /* sizeof( tinybvh::Ray ) */ );
